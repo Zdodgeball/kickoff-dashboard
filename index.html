@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kickoff monitor</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#e6e8ee;--mu:#8b93a4;--ac:#5aa2ff;--hi:#ff5d5d;--md:#f5b942;--ok:#3ecf8e}
+@media(prefers-color-scheme:light){:root{--bg:#f4f5f8;--card:#fff;--line:#dcdfe6;--tx:#1b1f27;--mu:#667085;--ac:#1a6fe0}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
+.bar{display:flex;gap:4px;padding:8px;overflow-x:auto}
+.bar button{flex:1;min-width:90px}
+button,select,input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button{cursor:pointer}button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+button.danger{color:var(--hi);border-color:var(--hi)}
+main{max-width:900px;margin:0 auto;padding:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+.tag{font-size:12px;font-weight:600;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mu)}
+.HIGH{color:var(--hi);border-color:var(--hi)}.MED{color:var(--md);border-color:var(--md)}.ok{color:var(--ok);border-color:var(--ok)}
+.mu{color:var(--mu);font-size:13px}.star{font-size:20px;background:none;border:0;padding:2px 6px}
+pre{white-space:pre-wrap;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:60vh;overflow:auto;font-size:12px}
+a{color:var(--ac)}.item{padding:4px 0;border-top:1px dashed var(--line);word-break:break-word}
+.bigbar{height:14px;background:var(--line);border-radius:7px;overflow:hidden;display:flex}.bigbar i{display:block;height:100%}
+.n0{opacity:.55}.imp{border-left:4px solid var(--hi)}.noimp{opacity:.5}
+.diff-add{color:var(--ok)}.diff-del{color:var(--hi)}
+</style></head><body>
+<header><div class="bar" id="tabs"></div></header>
+<div id="ro" class="mu" style="display:none;text-align:center;padding:6px"></div><main id="main">Loading…</main>
+<script>window.STATIC=true;
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const B=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
+const ago=t=>{if(!t)return 'never';const s=Date.now()/1000-t,a=Math.abs(s),u=a<90?[a,'s']:a<5400?[a/60,'m']:a<129600?[a/3600,'h']:[a/86400,'d'];return Math.round(u[0])+u[1]+(s<0?' from now':' ago')};
+const when=t=>new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+let SD=null;
+const LS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function decrypt(enc,pw){const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64d(enc.salt),iterations:enc.iter,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(enc.iv)},k,b64d(enc.ct))))}
+async function loadEnc(){const enc=await (await fetch('data.enc.json?'+Date.now())).json();let pw=localStorage.getItem('km_pw'),msg='Password';
+  for(;;){if(!pw){pw=prompt(msg);if(pw===null){$('#main').innerHTML='<div class=card>Password needed. Reload to try again.</div>';throw 0}}
+    try{const d=await decrypt(enc,pw);localStorage.setItem('km_pw',pw);return d}catch(e){localStorage.removeItem('km_pw');pw=null;msg='Wrong password, try again'}}}
+async function sapi(p,body){
+  if(!SD)SD=await loadEnc();
+  const mk=LS('km_marks',{}),hid=new Set(LS('km_hidden',[]));
+  const dec=n=>({...n,mark:(n.id in mk)?mk[n.id]:n.mark});
+  const vis=l=>l.filter(n=>!hid.has(n.id)).map(dec);
+  if(body){
+    if(p=='/api/flag'){mk[body.id]=body.value;localStorage.setItem('km_marks',JSON.stringify(mk));return{ok:true}}
+    if(p=='/api/delete-notifications'){body.ids.forEach(i=>hid.add(i));localStorage.setItem('km_hidden',JSON.stringify([...hid]));return{ok:true,freed:0}}
+    alert('The public page is read-only, so it cannot delete files on the Pi.\nUse the local dashboard on your home network or Tailscale for storage cleanup.');return{freed:0,deleted:0}}
+  let m;
+  if(p=='/api/notifications')return vis(SD.notifications);
+  if(m=p.match(/^\/api\/notification\/(\w+)/)){const n=SD.details[m[1]];return n&&!hid.has(m[1])?dec(n):{error:'nf'}}
+  if(p=='/api/sources')return SD.sources;
+  if(m=p.match(/^\/api\/source\/([a-z0-9-]+)/)){const d=SD.source_details[m[1]];return d?{...d,notifications:vis(d.notifications)}:{error:'nf'}}
+  if(p=='/api/storage')return SD.storage;
+  if(p=='/api/videos')return SD.videos;
+  return{error:'nf'}}
+async function api(p,body){if(window.STATIC)return sapi(p,body);
+  const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  if(r.status==401){location.reload();throw 0}return r.json()}
+const TABS=[['n','Notifications'],['v','Videos'],['s','Sources'],['d','Storage']];
+let tab='n',route=null,filt={mark:'all',prio:'all',q:'',src:''};
+function nav(t,r){tab=t;route=r||null;location.hash=t+(r?'/'+r:'');draw()}
+$('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-k=${k}>${l}</button>`).join('');
+$('#tabs').onclick=e=>{if(e.target.dataset.k)nav(e.target.dataset.k)};
+function syncTabs(){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.k==tab))}
+async function draw(){syncTabs();const m=$('#main');
+  try{ if(tab=='n')route?await vNotif(route):await vList(); else if(tab=='s')route?await vSource(route):await vSources(); else if(tab=='v')await vVideos(); else await vStorage();}
+  catch(e){if(e)m.innerHTML='<div class=card>Error: '+esc(e)+'</div>'}}
+const VC={important:['🔴','Important','HIGH'],look:['🟡','Worth a look','MED'],noise:['⚪','Probably noise','']};
+const markIcon=m=>m=='important'?'★':m=='not_important'?'✕':'☆';
+
+// ---- notifications
+let NS=[];
+async function vList(){NS=await api('/api/notifications');renderList()}
+function renderList(){
+  const q=filt.q.toLowerCase();
+  const rows=NS.filter(n=>(filt.mark=='all'||(filt.mark=='unmarked'?!n.mark:n.mark==filt.mark))&&(filt.prio=='all'||n.sm.verdict==filt.prio)
+    &&(!filt.src||n.slug==filt.src)&&(!q||(n.source+' '+n.items.join(' ')).toLowerCase().includes(q)));
+  const srcs=[...new Map(NS.map(n=>[n.slug,n.source]))];
+  $('#main').innerHTML=`<div class="card row">
+    <input id=q placeholder="Search" value="${esc(filt.q)}" class=sp>
+    <select id=fm>${[['all','All'],['unmarked','Unmarked'],['important','★ Important'],['not_important','✕ Not important']].map(([v,l])=>`<option value=${v} ${filt.mark==v?'selected':''}>${l}</option>`).join('')}</select>
+    <select id=fp>${[['all','Any importance'],['important','🔴 Important'],['look','🟡 Worth a look'],['noise','⚪ Noise']].map(([v,l])=>`<option value=${v} ${filt.prio==v?'selected':''}>${l}</option>`).join('')}</select>
+    <select id=fs><option value="">All sources</option>${srcs.map(([s,n])=>`<option value=${s} ${filt.src==s?'selected':''}>${esc(n)}</option>`).join('')}</select></div>
+    <div class="mu" style="padding:0 4px">${rows.length} of ${NS.length} notifications</div>`+
+    (rows.map(n=>`<div class="card ${n.mark=='important'?'imp':n.mark=='not_important'?'noimp':''}" data-id=${n.id}>
+      <div class=row><span class="tag ${VC[n.sm.verdict][2]}">${VC[n.sm.verdict][0]} ${VC[n.sm.verdict][1]}</span><span class="mu sp">${esc(n.source)} · ${ago(n.t)}</span>
+      <button class=star data-star=${n.id} title="Cycle: important / not important / none">${markIcon(n.mark)}</button></div>
+      <div style="margin-top:4px;font-weight:600;word-break:break-word">${esc(n.sm.headline)}</div>
+      <div class=mu>${esc(n.sm.why)}</div></div></div>`).join('')||'<div class=card>Nothing here.</div>')+
+    (rows.length?`<div class=card><button class=danger id=hideall>Delete these ${rows.length} from the list…</button></div>`:'');
+  $('#q').oninput=e=>{filt.q=e.target.value;renderList();const i=$('#q');i.focus();i.setSelectionRange(99,99)};
+  $('#fm').onchange=e=>{filt.mark=e.target.value;renderList()};$('#fp').onchange=e=>{filt.prio=e.target.value;renderList()};$('#fs').onchange=e=>{filt.src=e.target.value;renderList()};
+  const h=$('#hideall');if(h)h.onclick=async()=>{const snaps=confirm(`Hide ${rows.length} notifications.\n\nOK = also delete their saved snapshots (frees space).\nCancel = ask again without deleting snapshots.`);
+    if(!snaps&&!confirm(`Hide ${rows.length} notifications but KEEP snapshots?`))return;
+    const r=await api('/api/delete-notifications',{ids:rows.map(n=>n.id),delete_snapshots:snaps});alert('Freed '+B(r.freed||0));vList()};
+}
+$('#main').onclick=async e=>{
+  const s=e.target.closest('[data-star]');if(s){e.stopPropagation();const n=NS.find(x=>x.id==s.dataset.star);if(!n)return;
+    n.mark=n.mark==''?'important':n.mark=='important'?'not_important':'';await api('/api/flag',{id:n.id,value:n.mark});return renderList()}
+  const c=e.target.closest('.card[data-id]');if(c&&!e.target.closest('a,button'))nav('n',c.dataset.id);
+  const sr=e.target.closest('[data-src]');if(sr)nav('s',sr.dataset.src);
+};
+async function vNotif(id){const n=await api('/api/notification/'+id);if(n.error){$('#main').innerHTML='<div class=card>Not found (maybe deleted). <button onclick="nav(\'n\')">Back</button></div>';return}
+  const d=n.diff?n.diff.split('\n').map(l=>`<span class="${l.startsWith('+')&&!l.startsWith('+++')?'diff-add':l.startsWith('-')&&!l.startsWith('---')?'diff-del':''}">${esc(l)}</span>`).join('\n'):'';
+  const sn=n.snapshot;
+  $('#main').innerHTML=`<button onclick="nav('n')">← Back</button><div class="card ${n.mark=='important'?'imp':''}">
+   <div class=row><span class="tag ${VC[n.sm.verdict][2]}">${VC[n.sm.verdict][0]} ${VC[n.sm.verdict][1]}</span><span class="mu sp">${esc(n.source)}</span></div>
+   <div style="font-size:18px;font-weight:600;margin:6px 0;word-break:break-word">${esc(n.sm.headline)}</div>
+   <div>${esc(n.sm.why)}</div><div class=mu>${new Date(n.t*1000).toLocaleString()} (${ago(n.t)})</div>
+   <div class=row style="margin:8px 0"><button id=bi class="${n.mark=='important'?'on':''}">★ Important</button><button id=bn class="${n.mark=='not_important'?'on':''}">✕ Not important</button>
+   ${n.sm.link?`<a href="${esc(n.sm.link)}" target=_blank rel=noopener><button>Open it ↗</button></a>`:''}<a href="${esc(n.url)}" target=_blank rel=noopener><button>Source page ↗</button></a><button data-src=${n.slug}>Source details</button></div></div>
+   <div class=card><b>What was found</b>${n.sm.rows.map(r=>`<div class=item style="${r.noise?'opacity:.5':''}"><b>${esc(r.title)}</b>${r.sub?` <span class=mu>${esc(r.sub)}</span>`:''}${r.noise?' <span class=mu>(clutter)</span>':''}${r.url?`<br><a href="${esc(r.url)}" target=_blank rel=noopener>${esc(r.url.length>80?r.url.slice(0,80)+'…':r.url)}</a>`:''}</div>`).join('')}</div>
+   <details class=card><summary>Raw monitor text (${n.items.length})</summary>${n.items.map(i=>`<div class=item>${linkify(i)}</div>`).join('')}</details>
+   ${d?`<div class=card><b>Diff vs. previous version</b><pre>${d}</pre></div>`:''}
+   ${sn?`<div class=card><b>Saved snapshot</b> <span class=mu>${sn}</span><div class=row style="margin-top:6px">${n.snapshot_files.map(f=>`<a href="/snapshot/${n.slug}/${sn}/${f}" target=_blank>${f}</a>`).join(' · ')}</div></div>`:'<div class="card mu">No snapshot was saved for this notification (API/feed sources only keep their findings).</div>'}
+   <div class=card><button class=danger id=del>Delete this notification</button></div>`;
+  const setm=async v=>{await api('/api/flag',{id:n.id,value:v});vNotif(id)};
+  $('#bi').onclick=()=>setm(n.mark=='important'?'':'important');$('#bn').onclick=()=>setm(n.mark=='not_important'?'':'not_important');
+  $('#del').onclick=async()=>{const s=sn&&confirm('Also delete its saved snapshot to free space?');if(!confirm('Delete this notification from the dashboard?'))return;
+    await api('/api/delete-notifications',{ids:[n.id],delete_snapshots:!!s});nav('n')};
+}
+function linkify(t){return esc(t).replace(/(https?:\/\/[^\s]+)/g,u=>`<a href="${u}" target=_blank rel=noopener>${u.length>90?u.slice(0,90)+'…':u}</a>`)}
+
+// ---- sources
+async function vSources(){const rows=await api('/api/sources');
+  const order={high:0,med:1};rows.sort((a,b)=>(a.manual-b.manual)||(order[a.prio]-order[b.prio])||a.name.localeCompare(b.name));
+  const st=rows.filter(r=>!r.manual);const okc=st.filter(r=>r.status=='ok').length;
+  $('#main').innerHTML=`<div class=card><b>${okc}/${st.length}</b> automated sources OK · ${rows.length-st.length} manual checks</div>`+rows.map(r=>`
+   <div class="card ${r.manual?'n0':''}" data-src="${r.slug}" style="cursor:pointer"><div class=row><span class="tag ${r.prio=='high'?'HIGH':'MED'}">${r.prio}</span><b class=sp>${esc(r.name)}</b>
+   <span class="tag ${r.status=='ok'?'ok':r.manual?'':'HIGH'}">${esc(String(r.status).slice(0,24))}</span></div>
+   <div class=mu>${r.manual?'Manual — you check this by hand':`${esc(r.method)} · every ${r.interval}m · checked ${ago(r.last_ok)} · last change ${r.last_change?ago(r.last_change):'none yet'} · ${B(r.state_bytes+r.snap_bytes)}`}</div>
+   ${r.last_error?`<div class=mu style="color:var(--md)">${esc(r.last_error.slice(0,120))}</div>`:''}</div>`).join('')}
+async function vSource(slug){const d=await api('/api/source/'+slug);if(d.error){nav('s');return}const s=d.source;
+  $('#main').innerHTML=`<button onclick="nav('s')">← Sources</button><div class=card><div class=row><span class="tag ${s.prio=='high'?'HIGH':'MED'}">${s.prio}</span><b class=sp>${esc(s.name)}</b></div>
+   <div class=mu>${esc(s.method)} · every ${s.interval||'—'} min</div><div style="margin:6px 0;word-break:break-all"><a href="${esc(s.url)}" target=_blank rel=noopener>${esc(s.url.slice(0,140))}</a></div>
+   <div class=mu>Counts as a hit when: ${esc(s.hit)}</div><div class=mu>Status ${esc(s.status)} · last OK ${ago(s.last_ok)} · next check ${s.next_due?ago(s.next_due):'—'} · failures ${s.fails}</div>
+   ${s.last_error?`<div class=mu style="color:var(--md)">${esc(s.last_error)}</div>`:''}</div>
+   <div class=card><b>Notifications from this source (${d.notifications.length})</b>${d.notifications.map(n=>`<div class=item style="cursor:pointer" onclick="nav('n','${n.id}')"><span class="tag ${VC[n.sm.verdict][2]}">${VC[n.sm.verdict][0]}</span> ${markIcon(n.mark)} <span class=mu>${when(n.t)}</span><br>${esc(n.sm.headline)}</div>`).join('')||'<div class=mu>None yet.</div>'}</div>
+   <div class=card><b>Snapshots on disk (${d.snapshots.length})</b>${d.snapshots.map(x=>`<div class=item>${new Date(x.t*1000).toLocaleString()} · ${B(x.size)} · ${x.files.map(f=>`<a href="/snapshot/${s.slug}/${x.ts}/${f}" target=_blank>${f}</a>`).join(' ')} <button class=danger data-delsnap="${x.ts}">Delete</button></div>`).join('')||'<div class=mu>None.</div>'}</div>
+   ${s.manual?'':`<div class=card><b>Information currently gathered</b> <span class=mu>(state the monitor keeps to detect changes)</span><pre>${esc(d.data)}</pre></div>`}
+   ${d.text?`<div class=card><b>Last captured page text</b><pre>${esc(d.text)}</pre></div>`:''}`;
+  document.querySelectorAll('[data-delsnap]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this snapshot?'))return;await api('/api/delete-snapshot',{slug,ts:b.dataset.delsnap});vSource(slug)});
+}
+
+// ---- videos
+const dur=s=>{s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+function fcHtml(f){return `<div class=card><b>Video budget</b> <span class=mu>(${f.measured?'measured from your saved videos':'estimate: 1080p ≈ 5 Mbps'})</span>
+  <div class=item>≈ <b>${f.mb_per_min.toFixed?f.mb_per_min.toFixed(0):f.mb_per_min} MB per minute</b> · a 5-minute video ≈ <b>${B(f.five_min_mb*1e6)}</b></div>
+  <div class=item>Room for ≈ <b>${f.videos_5min}</b> five-minute videos (${f.minutes_total} min total) before the Pi stops saving at 3 GB free</div>
+  <div class=item>Longest single video it will save: ≈ <b>${f.max_minutes_per_video} min</b> at this quality (1.5 GB per-video limit)</div></div>`}
+async function vVideos(){const r=await api('/api/videos'),v=r.videos,st=r.static;
+  $('#main').innerHTML=fcHtml(r.forecast)+(st?'<div class="card mu">Videos stream from the Pi. Deleting works on the local dashboard only.</div>':'')+
+  (v.map(x=>`<div class=card><div class=row><b class=sp>${esc(x.title)}</b><span class="tag ${x.recording?'MED':x.ok?'ok':'HIGH'}">${x.recording?'🔴 recording / waiting':x.ok?'saved':x.failed?'skipped: disk low':'failed'}</span></div>
+   <div class=mu>${esc(x.uploader||'')} · saved ${when(x.t)} · ${x.duration?dur(x.duration):'?'} · ${x.height?x.height+'p':'?'} ${esc(x.codec)} · <b>${B(x.bytes)}</b>${x.mb_per_min?` · ${x.mb_per_min} MB/min`:''}</div>
+   ${(st?x.play:x.file)?`<video controls preload=none playsinline style="width:100%;margin-top:8px;border-radius:8px;background:#000" ${(st?x.poster:x.thumb)?`poster="${st?x.poster:`/video/${x.slug}/${x.ts}/${x.dir}/${x.thumb}`}"`:''} src="${st?x.play:`/video/${x.slug}/${x.ts}/${x.dir}/${x.file}`}"></video>`:''}
+   <div class=row style="margin-top:8px"><a href="https://www.youtube.com/watch?v=${esc(x.id)}" target=_blank rel=noopener><button>Original ↗</button></a>${st?'':`<button class=danger data-delvid="${x.slug}|${x.ts}|${x.dir}">Delete video</button>`}</div></div>`).join('')||'<div class=card>No videos saved yet. New channel uploads are saved automatically.</div>');
+  document.querySelectorAll('[data-delvid]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this saved video?'))return;const [slug,ts,dir]=b.dataset.delvid.split('|');await api('/api/delete-video',{slug,ts,dir});vVideos()})}
+
+// ---- storage
+async function vStorage(){const s=await api('/api/storage');const p=s.parts,tot=s.disk.total;
+  const cols={videos:'#ff5d9e',snapshots:'#5aa2ff',state:'#3ecf8e',logs:'#f5b942',tmp:'#c58cff',venv:'#8b93a4',dashboard:'#ff9b6b'};
+  const desc={videos:'Saved YouTube videos (Videos tab)',snapshots:'Saved page copies & diffs — safe to delete',state:'What the monitor remembers to spot changes — keep',logs:'Activity log (notifications are rebuilt from it)',tmp:'Scratch/test files from setup',venv:'Python libraries',dashboard:'Your flags'};
+  $('#main').innerHTML=`<div class=card><b>Disk</b> ${B(s.disk.used)} used of ${B(tot)} · ${B(s.disk.free)} free
+   <div class=bigbar style="margin:8px 0">${Object.keys(p).map(k=>`<i style="width:${100*p[k]/tot}%;background:${cols[k]}"></i>`).join('')}</div>
+   ${Object.keys(p).map(k=>`<div class=row><i style="width:10px;height:10px;border-radius:3px;background:${cols[k]}"></i><b>${k}</b><span class=sp></span>${B(p[k])}</div><div class=mu style="margin:0 0 4px 18px">${desc[k]}</div>`).join('')}</div>
+   ${fcHtml(s.forecast)}<div class=card><b>Free up space</b><div class=row style="margin:8px 0"><label>Delete snapshots older than <input id=days type=number value=7 min=0 style="width:70px"> days</label>
+   <label><input type=checkbox id=keepimp checked> keep ★ important</label><button class=danger id=prune>Delete</button></div>
+   <button class=danger id=dlogs>Delete rotated old logs (${B(s.logs.filter(l=>!l.active).reduce((a,l)=>a+l.bytes,0))})</button></div>
+   <div class=card><b>Snapshots by source</b>${s.snapshots.map(x=>`<div class=item data-src=${x.slug} style="cursor:pointer"><b>${esc(x.name)}</b> <span class=mu>${x.snapshots.length} snapshots · ${B(x.bytes)}</span></div>`).join('')||'<div class=mu>No snapshots.</div>'}</div>`;
+  $('#prune').onclick=async()=>{const d=+$('#days').value;if(!confirm(`Delete all snapshots older than ${d} days?`))return;const r=await api('/api/prune',{days:d,keep_important:$('#keepimp').checked});alert(`Deleted ${r.deleted}, freed ${B(r.freed)}`);vStorage()};
+  $('#dlogs').onclick=async()=>{if(!confirm('Delete rotated old log files? Older notifications recorded only there disappear.'))return;const r=await api('/api/delete-logs',{});alert('Freed '+B(r.freed));vStorage()};
+}
+const h=location.hash.slice(1).split('/');if(h[0]&&'nsdv'.includes(h[0])){tab=h[0];route=h[1]||null}
+window.onhashchange=()=>{const h=location.hash.slice(1).split('/');tab=h[0]||'n';route=h[1]||null;draw()};
+if(window.STATIC)sapi('/api/sources').then(()=>{$('#ro').style.display='block';$('#ro').textContent='Read-only copy · updated '+new Date(SD.generated*1000).toLocaleString()+' · your ★ marks are saved on this device only'});
+draw();setInterval(()=>{if(!route&&tab=='n'&&!document.activeElement.matches('input'))vList()},60000);
+</script></body></html>
