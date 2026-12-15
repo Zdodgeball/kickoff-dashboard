@@ -8,7 +8,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif}
 header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
 .bar{display:flex;gap:4px;padding:8px;overflow-x:auto}
-.bar button{flex:1;min-width:90px}
+.bar button{flex:1 1 auto;min-width:0;padding:8px 6px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button,select,input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
 button{cursor:pointer}button.on{background:var(--ac);border-color:var(--ac);color:#fff}
 button.danger{color:var(--hi);border-color:var(--hi)}
@@ -31,7 +31,7 @@ const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>
 const B=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(0)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
 const ago=t=>{if(!t)return 'never';const s=Date.now()/1000-t,a=Math.abs(s),u=a<90?[a,'s']:a<5400?[a/60,'m']:a<129600?[a/3600,'h']:[a/86400,'d'];return Math.round(u[0])+u[1]+(s<0?' from now':' ago')};
 const when=t=>new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-let SD=null;
+let SD=null,SDP=null;
 const LS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function decrypt(enc,pw){const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
@@ -41,7 +41,7 @@ async function loadEnc(){const enc=await (await fetch('data.enc.json?'+Date.now(
   for(;;){if(!pw){pw=prompt(msg);if(pw===null){$('#main').innerHTML='<div class=card>Password needed. Reload to try again.</div>';throw 0}}
     try{const d=await decrypt(enc,pw);localStorage.setItem('km_pw',pw);return d}catch(e){localStorage.removeItem('km_pw');pw=null;msg='Wrong password, try again'}}}
 async function sapi(p,body){
-  if(!SD)SD=await loadEnc();
+  if(!SD){SDP=SDP||loadEnc();SD=await SDP}
   const mk=LS('km_marks',{}),hid=new Set(LS('km_hidden',[]));
   const dec=n=>({...n,mark:(n.id in mk)?mk[n.id]:n.mark});
   const vis=l=>l.filter(n=>!hid.has(n.id)).map(dec);
